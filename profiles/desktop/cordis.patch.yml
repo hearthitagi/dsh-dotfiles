@@ -1,0 +1,253 @@
+# dsh profile patch — desktop
+# 迁移说明见 C:\Users\Administrator\dsh-dotfiles\README.md
+#
+# 本文件相对出厂状态只改了 4 处，其余与安装默认值一致：
+#   1. group/never-stuck 的 maxTokens 458752 → 64000（输出上限回归正常，压缩策略才有意义）
+#   2. spill-policy.maxInlineTokens 12500 → 6000（单条工具输出内联上限）
+#   3. 新增 preset-efficient：压缩阈值 0.3 / 保留 0.05 / 裁剪 4000 字符
+#   4. 默认预设 standard → efficient（standard 原样保留，可随时切回）
+#
+# 回滚：把 backup/cordis.patch.yml 拷回 %USERPROFILE%\.dsh\profiles\desktop\ 后重启 DSH。
+
+# ───────────────────────────── 模型路由（magpie） ─────────────────────────────
+- id: llm-pi-ai # magpie
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      magpie:
+        displayName: Magpie
+        apiKeyEnv: MAGPIE_GATEWAY_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:3425/v1
+        models:
+          - id: group/never-stuck
+            name: 永不卡住 · routing group
+            contextWindow: 1048576
+            maxTokens: 64000
+            input: [text, image]
+            reasoningEfforts:
+              high: high
+              max: max
+          - id: auto/deepseek-v4.1-flash-max
+            name: DeepSeek-V4.1-Flash (Max) · routing group
+            contextWindow: 1000000
+            maxTokens: 64000
+            input: [text, image]
+            reasoningEfforts:
+              low: low
+              high: high
+              max: max
+          - id: trae-global/deepseek-v4.1-flash-max
+            name: DeepSeek-V4.1-Flash (Max) · Trae Global
+            contextWindow: 1000000
+            maxTokens: 64000
+            input: [text]
+            reasoningEfforts:
+              low: low
+              high: high
+              max: max
+        streamIdleTimeoutMs: 600000
+- id: agent-default-model # magpie
+  config:
+    provider: magpie
+    model: "group/never-stuck"
+
+- id: web-search-deepseek # magpie
+  name: "@deepseek-ai/dsh-web-search-deepseek"
+  config:
+    apiKeyEnv: MAGPIE_GATEWAY_KEY
+    # magpie: points at magpie's local gateway; Disconnect in magpie or `magpie uninstall` undoes it, or remove this entry and pick another model
+    baseURL: "http://127.0.0.1:3425/v1"
+    model: "group/never-stuck"
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: standard
+    performanceUsage: detailed
+- id: ui-settings
+  name: "@deepseek-ai/dsh-client-ui-settings"
+  config:
+    enabled: true
+- id: ui-settings-account
+  name: "@deepseek-ai/dsh-client-ui-settings-account"
+  config:
+    version: 1
+    step: done
+    usage: detailed
+    developerTools: true
+    purpose: null
+    process: standard
+    completion: api-key
+
+# ─────────────────────────────── MCP ───────────────────────────────
+- insert:
+    # magpie
+    - id: magpie-mcp-magpie
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        serverName: "magpie"
+        transport: "streamable-http"
+        url: "http://127.0.0.1:3425/mcp/magpie/hub/dsh"
+
+# ─────────────────────── 省 token ①：工具输出上限 ───────────────────────
+# 单条工具结果超过该估算 token 数时，只把首尾留在上下文里，全文落盘（可 read/grep 找回）。
+# 出厂 12500 意味着一条 bash/web_fetch 结果可以吃掉 1.25 万 token，之后每一步都重复计费。
+- id: spill-policy
+  name: "@deepseek-ai/dsh-spill-policy"
+  config:
+    maxInlineTokens: 6000
+
+# ─────────────────── 省 token ②：高效编码预设 ───────────────────
+# 复制自出厂 standard 预设，只改压缩/裁剪参数：
+#   thresholdRatio 0.8 → 0.3   历史涨到窗口 30%（约 31 万）就压缩，而不是约 52 万
+#   retainRatio   0.16 → 0.05  压缩时保留约 4.9 万 token 原文（近期上下文）
+#   headroomTokens 65536 → 32768
+#   maxTokens      65536 → 16384  摘要输出上限（摘要本身写不了 6 万 token）
+#   tool-result-pruner 8192/4096/1024 → 4000/2400/800  压缩时把历史工具输出裁到 4000 字符
+#
+# 技能目录：不再指向安装目录内的 bundled skills，改用默认根 <dshHome>/skills，
+# dsh-doc 技能已随迁移目录拷到 ~/.dsh/skills/dsh-doc。
+- insert:
+    - id: preset-efficient
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: efficient
+        name: 高效编码（省 token）
+        description: standard 的省 token 版本：更早压缩历史、更狠裁剪工具输出，能力完全一致
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: You are a coding agent powered by the {{model}} model.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  thresholdRatio: 0.3
+                  retainRatio: 0.05
+                  headroomTokens: 32768
+                  maxTokens: 16384
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 4000
+                  headChars: 2400
+                  tailChars: 800
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true
+
+# ───────────────────── 默认预设切到 efficient ─────────────────────
+# standard 预设未被修改，设置里随时可切回。
+- id: agent-preset-registry
+  name: "@deepseek-ai/dsh-agent-preset-registry"
+  config:
+    default: efficient

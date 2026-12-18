@@ -1,0 +1,36 @@
+llm-pi-ai:
+  providers:
+    magpie:
+      displayName: Magpie
+      apiKeyEnv: MAGPIE_GATEWAY_KEY
+      api: openai-completions
+      # magpie: points at magpie's local gateway; Disconnect in magpie or `magpie uninstall` undoes it, or remove this entry and pick another model
+      baseURL: http://127.0.0.1:3425/v1
+      models:
+        - id: group/never-stuck
+          name: 永不卡住 · routing group
+          contextWindow: 1048576
+          maxTokens: 64000
+          input: [text, image]
+          reasoningEfforts:
+            high: high
+            max: max
+        - id: auto/deepseek-v4.1-flash-max
+          name: DeepSeek-V4.1-Flash (Max) · routing group
+          contextWindow: 1000000
+          maxTokens: 64000
+          input: [text, image]
+          reasoningEfforts:
+            low: low
+            high: high
+            max: max
+        - id: trae-global/deepseek-v4.1-flash-max
+          name: DeepSeek-V4.1-Flash (Max) · Trae Global
+          contextWindow: 1000000
+          maxTokens: 64000
+          input: [text]
+          reasoningEfforts:
+            low: low
+            high: high
+            max: max
+      streamIdleTimeoutMs: 600000
